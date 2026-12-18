@@ -160,3 +160,38 @@ class TestResumen:
     ):
         datos = admin_client.get("/api/backup/resumen").json()
         assert datos["movimientos_con_foto"] == 1
+
+
+# --- que la copia salga por trozos, no de golpe ------------------------------
+#
+# El 18/12/2026 la version de este mismo fichero en Checklists construia el
+# JSON entero en memoria y la instancia de Render (512 MB) se cayo al
+# descargarlo. Estos tests bajan el lote a proposito para recorrer el camino
+# por trozos con pocos datos.
+
+
+def test_la_copia_se_arma_en_varios_lotes(admin_client, movement_with_lines, monkeypatch):
+    from app.routers import backup as mod
+
+    monkeypatch.setattr(mod, "LOTE", 1)
+    data = admin_client.get("/api/backup/descargar").json()
+    ids = [m["id"] for m in data["movements"]]
+    assert ids == sorted(ids)
+    assert len(data["movement_lines"]) == data["_meta"]["filas_por_tabla"]["movement_lines"]
+
+
+def test_las_fotos_tambien_se_trocean(admin_client, movement_with_photo, monkeypatch):
+    from app.routers import backup as mod
+
+    monkeypatch.setattr(mod, "LOTE_PESADO", 1)
+    data = admin_client.get("/api/backup/descargar?fotos=true").json()
+    con_foto = [m for m in data["movements"] if m.get("photo_data")]
+    assert con_foto
+
+
+def test_una_tabla_vacia_sigue_dando_json_valido(admin_client):
+    """El troceado se come las comas con facilidad; una tabla sin filas es el
+    caso que mas lo rompe."""
+    data = admin_client.get("/api/backup/descargar").json()
+    assert data["personnel_costs"] == []
+    assert data["_meta"]["filas_por_tabla"]["personnel_costs"] == 0

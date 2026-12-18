@@ -73,6 +73,59 @@ def _fila(obj, incluir_fotos: bool) -> dict:
     return datos
 
 
+# Filas que se traen de la base de una vez. La instancia de Render tiene 512 MB
+# y las fotos son binarios de varios cientos de kB: materializar la copia entera
+# en memoria tumba el proceso. Con lotes, la memoria no depende del tamano de la
+# base. Paso en Checklists el 18/12/2026, con la misma version de este fichero.
+LOTE = 500
+LOTE_PESADO = 10  # cuando la tabla arrastra binarios
+
+
+def _vuelca_tabla(db: Session, modelo, incluir_fotos: bool):
+    """Va soltando las filas de una tabla de LOTE en LOTE, ya serializadas."""
+    pesada = incluir_fotos and bool(
+        COLUMNAS_PESADAS & {c.key for c in modelo.__table__.columns}
+    )
+    tam = LOTE_PESADO if pesada else LOTE
+    desplazamiento = 0
+    primera = True
+    while True:
+        filas = (
+            db.query(modelo)
+            .order_by(modelo.id)
+            .offset(desplazamiento)
+            .limit(tam)
+            .all()
+        )
+        if not filas:
+            return
+        for f in filas:
+            yield ("" if primera else ",") + json.dumps(
+                _fila(f, incluir_fotos), ensure_ascii=False
+            )
+            primera = False
+        # Sin esto la sesion se queda con todas las filas vistas y el lote no
+        # sirve de nada: la memoria sigue creciendo hasta el final.
+        db.expunge_all()
+        desplazamiento += tam
+
+
+def _vuelca_copia(db: Session, incluir_fotos: bool, cuantas: dict):
+    meta = {
+        "app": "bru1-bru2",
+        "generado": datetime.utcnow().isoformat() + "Z",
+        "incluye_fotos": incluir_fotos,
+        "orden_de_restauracion": [nombre for nombre, _ in TABLAS],
+        "filas_por_tabla": cuantas,
+    }
+    yield '{"_meta":' + json.dumps(meta, ensure_ascii=False)
+    for nombre, modelo in TABLAS:
+        yield ',"%s":[' % nombre
+        yield from _vuelca_tabla(db, modelo, incluir_fotos)
+        yield "]"
+    yield "}"
+
+
 @router.get("/backup/descargar")
 def descargar_backup(
     fotos: bool = Query(
@@ -83,27 +136,16 @@ def descargar_backup(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """Exporta todas las tablas como JSON. Solo admin: contiene nominas."""
-    tablas = {}
-    for nombre, modelo in TABLAS:
-        filas = db.query(modelo).order_by(modelo.id).all()
-        tablas[nombre] = [_fila(f, fotos) for f in filas]
+    """Exporta todas las tablas como JSON, por trozos. Solo admin: hay nominas.
 
-    data = {
-        "_meta": {
-            "app": "bru1-bru2",
-            "generado": datetime.utcnow().isoformat() + "Z",
-            "incluye_fotos": fotos,
-            "orden_de_restauracion": [nombre for nombre, _ in TABLAS],
-            "filas_por_tabla": {k: len(v) for k, v in tablas.items()},
-        },
-        **tablas,
-    }
-
-    cuerpo = json.dumps(data, ensure_ascii=False, indent=2)
+    El conteo de filas va en la cabecera del fichero y se hace con COUNT(*)
+    antes de empezar, porque el cliente lo necesita para comprobar que la copia
+    esta completa y a esas alturas ya se ha enviado.
+    """
+    cuantas = {nombre: db.query(modelo).count() for nombre, modelo in TABLAS}
     nombre = f"bru1bru2-backup-{datetime.utcnow():%Y-%m-%d}.json"
     return StreamingResponse(
-        iter([cuerpo]),
+        _vuelca_copia(db, fotos, cuantas),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
     )
