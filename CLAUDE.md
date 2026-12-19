@@ -1,5 +1,13 @@
 # BRU Stock Movements — Inter-Location Inventory Tracker
 
+> **Desde el 2026-12-19 esta app vive dentro de BRU** (repo `felipefernandezlobato/BRU`,
+> `/Users/fernaf41/projects/felipe/BRU`): frontend en https://bru-basel.vercel.app/tiendas,
+> backend en https://bru-api-f67v.onrender.com/tiendas. **Los cambios de código se hacen alli**,
+> no aqui. Este frontend solo redirige a BRU (`frontend/next.config.ts`). El backend viejo
+> sigue encendido hasta pasar un miercoles limpio con BRU, y la base de datos es la misma.
+> Las reglas de negocio de este fichero siguen valiendo.
+
+
 Internal tool for BRU Specialty Coffee to track stock movements between BRU1 and BRU2. Staff log daily transfers (primarily BRU1 → BRU2), admins see cost analytics and movement trends.
 
 ## IMPORTANT: Always Push to Production
